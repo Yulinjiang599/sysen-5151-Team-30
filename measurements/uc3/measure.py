@@ -7,14 +7,22 @@ closure ends, that exposes existing functions as window.__SF. Nothing is written
 no planning, ranking, or storage code is changed.
 
 Requires: pip install playwright && playwright install chromium
-Run:  python measure.py studyflow_demo_3.0.html measured_runs.json [N]"""
+Run:  python measure.py studyflow_demo_3.0.html measured_runs.json [N]
+      python measure.py studyflow_demo_3.0.html measured_boundaries.json [N] --boundaries
+
+--boundaries also times every Student <-> StudyFlow System message of the UC.3 sequence diagram
+through the product's own UI (nav buttons, form buttons, Regenerate): 'sync' = synchronous handler
+time, 'frame' = time until the next rendered frame (double requestAnimationFrame), i.e. including
+layout and paint. The result is stored per run under 'boundary'."""
 import json, os, random, sys
 from datetime import datetime, timedelta
 from playwright.sync_api import sync_playwright
 
-APP = sys.argv[1]          # original studyflow demo (unmodified)
-OUT = sys.argv[2]
-N = int(sys.argv[3]) if len(sys.argv) > 3 else 30
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+BOUNDARIES = '--boundaries' in sys.argv
+APP = ARGS[0]              # original studyflow demo (unmodified)
+OUT = ARGS[1]
+N = int(ARGS[2]) if len(ARGS) > 2 else 30
 
 # ---- runtime test hook (in memory only) ----
 HOOK = ("window.__SF={get state(){return state},user,remaining,slots,getRanked,makePlan,totals,"
@@ -73,6 +81,11 @@ CHECK = r"""
 def timed(page, js):
     return page.evaluate("(code)=>{const a=performance.now();(new Function(code))();return performance.now()-a}", js)
 
+FRAME = '''async (code)=>{const a=performance.now();(new Function(code))();const s=performance.now()-a;
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return [s, performance.now()-a]}'''
+
+NAV = "document.querySelector('.nav button[data-view=\"%s\"]').click()"
+
 def fill_task(d):
     return f"""{{const $=id=>document.getElementById(id);$('taskName').value={json.dumps(d['name'])};
 $('taskDeadline').value='{d['deadline']}';$('taskMinutes').value='{d['minutes']}';$('taskCompleted').value='0';}}"""
@@ -94,6 +107,8 @@ def run(browser, d, scen):
         page.select_option('#userSelect', d['user'])
     page.evaluate("()=>{window.__saves=0}")
     r = {'scenario': scen, 'user': d['user']}
+    if BOUNDARIES:
+        return run_boundaries(page, ctx, d, scen, r)
     page.evaluate("()=>window.__SF.showView('tasks')")            # UC.3.1 initiate
     if scen == 'baseline':
         r['uc32'] = timed(page, "document.getElementById('addTask').click()")          # request task info
@@ -129,6 +144,38 @@ def run(browser, d, scen):
     r['system_total'] = r['uc32'] + r['uc34'] + r['uca1'] + r['input_processing'] + r['regenerate']
     ctx.close()
     return r
+
+def run_boundaries(page, ctx, d, scen, r):
+    """Every participant-boundary message of the UC.3 sequence diagram, through the product UI."""
+    B = {}
+    def step(name, js):
+        s, f = page.evaluate(FRAME, js); B[name] = {'sync': s, 'frame': f}
+    step('uc31_initiate', NAV % 'tasks')                                   # Student -> System
+    if scen == 'baseline':
+        step('uc32_request_tasks', "document.getElementById('addTask').click()")       # System -> Student
+        page.evaluate("(c)=>new Function(c)()", fill_task(d))                          # student entry (scripted)
+        step('uc33_provide_tasks', "document.getElementById('taskForm').requestSubmit()")  # Student -> System
+        step('uc34_request_availability', NAV % 'availability' + ";document.getElementById('addCommit').click()")
+        page.evaluate("(c)=>new Function(c)()", fill_commit(d))
+        step('uc35_provide_availability', "document.getElementById('commitForm').requestSubmit()")
+    else:
+        step('uc32_request_planning_info', "document.getElementById('addTask').click();document.getElementById('addCommit').click()")
+        page.evaluate("(c)=>new Function(c)()", fill_task(d) + fill_commit(d))
+        step('uc33_provide_tasks_and_availability', """const S=window.__SF,$=id=>document.getElementById(id);
+          if(!($('taskForm').checkValidity()&&$('commitForm').checkValidity()&&new Date($('commitEnd').value)>new Date($('commitStart').value))) throw new Error('invalid');
+          const minutes=+$('taskMinutes').value;
+          const task={id:'t'+Date.now(),name:$('taskName').value.trim(),deadline:new Date($('taskDeadline').value).toISOString(),minutes,completed:0,status:'todo',importance:2,energy:'medium',difficulty:2};
+          const c={id:'c'+Date.now(),title:$('commitTitle').value.trim(),start:new Date($('commitStart').value).toISOString(),end:new Date($('commitEnd').value).toISOString(),type:'Class'};
+          S.change(()=>{S.user().tasks.push(task);S.user().commitments.push(c)},'Planning inputs saved.');
+          $('taskModal').classList.remove('open');$('commitModal').classList.remove('open');""")  # includes UC.3.A1
+    step('uc39_present_plan', NAV % 'plan' + ";document.getElementById('regenerate').click()")  # System -> Student
+    B['uc311_confirm'] = None        # no confirm control in the product (see report Table 10-4)
+    r['boundary'] = B
+    r['replans'] = page.evaluate("()=>window.__saves")
+    r.update(page.evaluate(CHECK))
+    ctx.close()
+    return r
+
 
 rng = random.Random(5151)
 sets = [inputs(i, rng) for i in range(N)]

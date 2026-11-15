@@ -12,6 +12,7 @@ script and are **not** timed; only system processing is measured.
 | `measure.py` | Playwright test script. Loads the unchanged demo, runs both scenarios, records per-stage timings (ms) and plan checks. Writes JSON. |
 | `studyflow_demo_3.0.html` | The exact demo revision that was tested, unchanged (team file "studyflow_demo 3.0"). `Study Flow/studyflow_demo.html` in this repository is an earlier revision (storage key `studyflow_demo_v2`) and is not the tested file. |
 | `measured_runs.json` | Raw output of the 60 recorded runs, including each run's generated inputs, task count, and plan signature. |
+| `measured_boundaries.json` | Participant-boundary pass (60 runs): every Student ↔ StudyFlow System message of the UC.3 sequence diagrams timed through the product UI, as handler time and time to the next rendered frame (report Table 10-3a). |
 | `to_csv.py` | Rebuilds `measured_runs.csv` byte-for-byte from the JSON and writes `measured_runs_extended.csv`. |
 | `measured_runs.csv` | Original 60-row table (first uploaded 2026-11-12; unchanged). |
 | `measured_runs_extended.csv` | Same runs at full precision plus `tasks` and `sig` (plan signature). |
@@ -35,6 +36,7 @@ the same line.
 ```
 pip install playwright numpy matplotlib && playwright install chromium
 python measure.py studyflow_demo_3.0.html rerun.json        # 60 runs, about 1 minute
+python measure.py studyflow_demo_3.0.html boundaries.json --boundaries   # participant-boundary pass
 python to_csv.py measured_runs.json                           # rebuilds both CSV files
 python figure_10_5.py                                         # writes fig10_5.png
 python sensitivity_q2.py
@@ -52,11 +54,12 @@ not identical inputs, and absolute timings depend on the machine. The recorded i
 - `measured_runs.csv` and the earlier `measure.py` were uploaded on 2026-11-12. The CSV is unchanged. The earlier `measure.py` (SHA-256 `d79626e8…3fc4`, kept in Git history) loaded a saved copy of the demo containing the same hook line; the current version adds the line in memory instead.
 - `to_csv.py` reproduces the original CSV exactly. In that CSV, `uc32`, `uc34`, `input_processing`, and `regenerate` are rounded to 0.1 ms, stage probes to 0.001 ms, and `system_total` is the sum of the rounded per-session parts.
 - Re-run check, 2026-11-14: a full 60-run re-run with the current `measure.py` reproduced the same qualitative results: identical plan signatures in 30 of 30 pairs, zero overlapping, out-of-availability, or late sessions, 2 recalculations per baseline session and 1 per alternative session, and 5 tasks per run.
+- Participant-boundary pass, 2026-11-15: `measure.py --boundaries`, 30 paired input sets (60 runs), same environment. Each sequence-diagram message between Student and StudyFlow System is triggered through the product's own controls (navigation buttons, form buttons, form submit, Regenerate) and timed as `sync` (handler) and `frame` (until the next rendered frame via double `requestAnimationFrame`, so it includes layout, paint, and up to two frame intervals of waiting). UC.3.11 Confirm Study Plan has no product control and is recorded as `null`. Intervals between messages (student reading or typing) are filled by the script and are not human durations. All 60 runs: identical plan signatures within each pair, zero constraint violations, 2 vs 1 recalculations.
 - `replans` counts writes to the `studyflow_demo_v3` storage key. In this demo every save calls `persist()`, which writes to storage and then calls `recalculate()` and `renderAll()`, so the count equals the number of recalculations triggered by saved inputs.
 
 ## Evidence limits
 
-These are processing-time proxies on one machine with five-task workloads. They do not measure human
+These are processing-time proxies on one machine with five-task workloads; the boundary pass adds paint time but is still not a human-timed measurement. They do not measure human
 entry time, and they do not by themselves verify requirement 2.3.1 or CR-16 (see report Section 10.7.2,
 Table 10-B).
 
@@ -64,9 +67,10 @@ Table 10-B).
 
 | File | SHA-256 |
 |---|---|
-| measure.py | `61fa7d4dd5fa68cd45368b626968e12cd022b6758c134f95734fbfbd5962c6fc` |
+| measure.py | `943b542bb845f75e63b917953ccd7f2e0fadcc0fe21a951691bee872a4e7fda2` |
 | studyflow_demo_3.0.html | `602fc442afaa50fe51a8b269a2dcb444b78c39dc1727959f12efa02526d50474` |
 | measured_runs.json | `ccd374acfc778109a9fe32e0dd9239adb3ea5ff8eab88eb2c4029de29a0334de` |
+| measured_boundaries.json | `80c1ccaf596e1f10aec12d42abdbef7a3e1ca605430a79e1a3c37612e31014a8` |
 | to_csv.py | `744da6250645412e792982d0500ed5eeca7a02e52667954a66586fe104ba2224` |
 | measured_runs.csv | `2822b6e7d1ca6898ed3b6ca6f8370c655e98b197a6d310ecc0f3f3e3ccf3d246` |
 | measured_runs_extended.csv | `da51aae96c5bec766b15879a6709fd465df30a146d337a42eb62a3ccb8a791cb` |
